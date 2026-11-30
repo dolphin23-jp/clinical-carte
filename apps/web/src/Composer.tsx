@@ -353,7 +353,7 @@ export function Composer({
 
       <NextDayAsk text={text} day={unknownTime || day === '' ? null : day} answer={nextAnswer} onAnswer={setNextAnswer} disabled={busy || unknownTime} />
 
-      {(kind === 'vital' || kind === 'lab') && <QuickValues kind={kind} disabled={busy} onCompose={insert} />}
+      {(kind === 'vital' || kind === 'lab') && <QuickValues key={kind} kind={kind} disabled={busy} onCompose={insert} />}
 
       <label className="field">
         <span className="field-label">

@@ -136,13 +136,16 @@ describe('画面を離れて戻ったとき（CA-086）', () => {
   test('サーバーが仕上げていれば、頼み直さない（AI を二重に呼ばない）', async () => {
     const page = await openPatient();
     // 整理の頼みはサーバーに届き、サーバーは仕上げる。答えだけが、画面に届かない（離れているあいだに切れた）
+    let aborted = false;
     await page.route('**/api/sources/*/organize', async (route) => {
       await route.fetch();
       await leave(page);
       await route.abort('internetdisconnected');
+      aborted = true;
     });
     await send(page);
     await expect.poll(() => organizedOf(), { timeout: 10_000 }).toEqual(['done']);
+    await expect.poll(() => aborted, { timeout: 10_000 }).toBe(true);
     await page.unroute('**/api/sources/*/organize');
     await back(page);
     await page.clock.fastForward(36_000);

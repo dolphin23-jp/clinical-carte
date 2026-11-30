@@ -129,11 +129,15 @@ describe('AI による振り分け（段J）', () => {
     if (SHOTS !== undefined) await page.screenshot({ path: `${SHOTS}/plist-iphone.png`, fullPage: true });
   });
 
-  test('まとめて整理し直す：記載を1件ずつ整理し直し、終わると記録を読み直す', async () => {
+  test('まとめて整理し直す：確認してから記載を1件ずつ整理し直し、終わると記録を読み直す', async () => {
     const page = await openWithHpi();
     await page.getByTestId('tab-notes').click();
     const before = organizer.seen.length;
     await page.getByTestId('sources-reorganize').click();
+    await page.getByRole('button', { name: 'やめる' }).click();
+    expect(organizer.seen.length).toBe(before);
+    await page.getByTestId('sources-reorganize').click();
+    await page.getByTestId('sources-reorganize-confirm').click();
     await expect.poll(() => page.getByTestId('sources-reorganize').textContent()).toBe('まとめて整理し直す');
     expect(organizer.seen.length).toBe(before + 1);
   });

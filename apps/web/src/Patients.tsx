@@ -16,19 +16,26 @@ import { type OpenFocus, SearchPanel } from './SearchView.tsx';
 
 export function Patients({ onOpen, onLeft }: { onOpen: (patientId: string, focus?: OpenFocus) => void; onLeft: () => void }) {
   const [list, setList] = useState<{ patients: readonly PatientSummary[]; today: string } | null>(null);
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   // 受け持ち全員の申し送り（開いたときだけ読む。画面のメモリだけ）
   const [handoffs, setHandoffs] = useState<ReadonlyMap<string, SavedHandoff> | 'loading' | null>(null);
 
   const load = useCallback(() => {
+    setLoading(true);
+    setMessage(null);
     void listPatients().then((result) => {
+      setLoading(false);
       if (result.ok) setList(result.value);
       else if (result.error === 'unregistered') onLeft();
       else setMessage(errorMessage(result.error));
     });
   }, [onLeft]);
   useEffect(load, [load]);
+
+  const activeRows = list === null ? [] : list.patients.filter((p) => p.latest !== null && p.latest.end === null);
+  const endedRows = list === null ? [] : list.patients.filter((p) => !(p.latest !== null && p.latest.end === null));
 
   return (
     <section className="card rounds" aria-labelledby="patients-title">
@@ -80,11 +87,11 @@ export function Patients({ onOpen, onLeft }: { onOpen: (patientId: string, focus
       {list !== null && list.patients.length > 0 && (
         <div className="round-counts" data-testid="round-counts">
           <span className="count-tile">
-            <span className="count-num">{String(list.patients.filter((p) => p.latest !== null && p.latest.end === null).length)}</span>
+            <span className="count-num">{String(activeRows.length)}</span>
             <span className="count-label">受け持ち中</span>
           </span>
           <span className="count-tile">
-            <span className="count-num">{String(list.patients.filter((p) => !(p.latest !== null && p.latest.end === null)).length)}</span>
+            <span className="count-num">{String(endedRows.length)}</span>
             <span className="count-label">受診が終わった</span>
           </span>
           <span className="count-tile">
@@ -94,9 +101,16 @@ export function Patients({ onOpen, onLeft }: { onOpen: (patientId: string, focus
         </div>
       )}
       {message !== null && (
-        <p className="alert" role="alert">
-          {message}
-        </p>
+        <div className="retry-box">
+          <p className="alert" role="alert">
+            {message}
+          </p>
+          {list === null && (
+            <button className="button small" type="button" onClick={load} disabled={loading} data-testid="patients-retry">
+              もう一度
+            </button>
+          )}
+        </div>
       )}
       {adding && (
         <NewPatientForm
@@ -108,9 +122,9 @@ export function Patients({ onOpen, onLeft }: { onOpen: (patientId: string, focus
         />
       )}
       {list !== null && list.patients.length > 0 && <SearchPanel onOpen={onOpen} onLeft={onLeft} />}
-      {list !== null && handoffs !== null && <HandoffAll patients={list.patients.filter((p) => p.latest !== null && p.latest.end === null)} today={list.today} handoffs={handoffs} onOpen={onOpen} />}
+      {list !== null && handoffs !== null && <HandoffAll patients={activeRows} today={list.today} handoffs={handoffs} onOpen={onOpen} />}
       {list === null ? (
-        <p className="note">読み込んでいます…</p>
+        loading && <p className="note">読み込んでいます…</p>
       ) : list.patients.length === 0 ? (
         <div className="empty-state" data-testid="patients-empty">
           <span className="empty-art" aria-hidden="true">
@@ -121,22 +135,26 @@ export function Patients({ onOpen, onLeft }: { onOpen: (patientId: string, focus
         </div>
       ) : (
         <>
-          {(['active', 'ended'] as const).map((which) => {
-            const rows = list.patients.filter((p) => (which === 'active') === (p.latest !== null && p.latest.end === null));
-            if (rows.length === 0) return null;
-            return (
-              <section key={which} className="round-group" data-testid={`round-${which}`}>
-                <h3 className="sub-title">
-                  {which === 'active' ? '受け持ち中（受診の終わりが入っていない）' : '受診が終わった患者'}（{String(rows.length)}）
-                </h3>
-                <ul className="rows" data-testid="patients">
-                  {rows.map((summary) => (
-                    <RoundRow key={summary.patient.id} summary={summary} today={list.today} onOpen={onOpen} />
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
+          {activeRows.length > 0 && (
+            <section className="round-group" data-testid="round-active">
+              <h3 className="sub-title">受け持ち中（受診の終わりが入っていない）（{String(activeRows.length)}）</h3>
+              <ul className="rows" data-testid="patients">
+                {activeRows.map((summary) => (
+                  <RoundRow key={summary.patient.id} summary={summary} today={list.today} onOpen={onOpen} />
+                ))}
+              </ul>
+            </section>
+          )}
+          {endedRows.length > 0 && (
+            <details className="round-group" open={activeRows.length === 0} data-testid="round-ended">
+              <summary className="sub-title">受診が終わった患者（{String(endedRows.length)}）</summary>
+              <ul className="rows" data-testid="patients">
+                {endedRows.map((summary) => (
+                  <RoundRow key={summary.patient.id} summary={summary} today={list.today} onOpen={onOpen} />
+                ))}
+              </ul>
+            </details>
+          )}
         </>
       )}
     </section>

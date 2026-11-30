@@ -133,4 +133,31 @@ describe('AI のプロブレムリスト（CA-057）', () => {
     await s.w.call('DELETE', `/api/patients/${s.patientId}`, { cookie: s.cookie });
     expect(s.w.db.raw.prepare('SELECT COUNT(*) AS n FROM problem_lists').get()).toEqual({ n: 0 });
   });
+
+  test('追記・整理し直しで basis が変わり、資料の検査値は日時順で最新の5件が送られる', async () => {
+    const s = await setup({
+      problemList: () => ({ ok: true, answer: { items: [{ name: '市中肺炎疑い', certainty: 'suspected', activity: 'active', threads: ['T1'], course: ['C1'], basis: '発熱' }] } }),
+    });
+    const encId = ((await (await s.w.call('GET', `/api/patients/${s.patientId}`, { cookie: s.cookie })).json()) as { encounters: { id: string }[] }).encounters[0]?.id ?? '';
+    for (const [at, val] of [
+      ['2026-11-25T08:00', '1.0'],
+      ['2026-11-20T08:00', '9.9'],
+      ['2026-11-24T08:00', '2.0'],
+      ['2026-11-23T08:00', '3.0'],
+      ['2026-11-22T08:00', '4.0'],
+      ['2026-11-21T08:00', '5.0'],
+    ] as const) {
+      await s.w.call('POST', `/api/encounters/${encId}/sources`, { cookie: s.cookie, body: { kind: 'lab', authorRole: 'self', at, text: `CRP ${val}` } });
+    }
+    await s.w.call('POST', `/api/patients/${s.patientId}/problem-list`, { cookie: s.cookie, body: {} });
+    const sent = s.organizer.listed.at(-1) ?? '';
+    expect(sent).toContain('2026-11-21T08:00 5.0、2026-11-22T08:00 4.0、2026-11-23T08:00 3.0、2026-11-24T08:00 2.0、2026-11-25T08:00 1.0');
+    expect(sent).not.toContain('9.9');
+    const basisBefore = (await s.record()).problemList?.basis;
+    await s.w.call('POST', `/api/sources/${s.sourceId}/append`, { cookie: s.cookie, body: { text: '追記：喀痰培養を提出。' } });
+    await s.w.call('POST', `/api/sources/${s.sourceId}/organize`, { cookie: s.cookie, body: {} });
+    await s.w.call('POST', `/api/patients/${s.patientId}/problem-list`, { cookie: s.cookie, body: {} });
+    const basisAfter = (await s.record()).problemList?.basis;
+    expect(basisAfter).not.toBe(basisBefore);
+  });
 });

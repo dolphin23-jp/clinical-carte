@@ -12,7 +12,7 @@ import {
   MEDICATION_ACTIONS,
   USER_EDIT_FIELD_NAMES,
 } from '@clinical-carte/core';
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { joinDateTime, showDateTime } from './format.ts';
 import { errorMessage } from './messages.ts';
@@ -55,6 +55,7 @@ export function SourceFacts({
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const listId = useId();
   const rows: Row[] = [
     ...medications.map((m) => ({ fact: 'medication' as const, id: m.id, label: '投薬', text: `${m.name}${m.doseText === null ? '' : ` ${m.doseText}`}`, at: m.at, excluded: m.excluded, edited: m.edited, action: m.action })),
     ...events.map((e) => ({ fact: 'event' as const, id: e.id, label: EVENT_KIND_NAMES[e.kind], text: e.title, at: e.at, excluded: e.excluded, edited: e.edited, kind: e.kind })),
@@ -105,14 +106,14 @@ export function SourceFacts({
           {message}
         </p>
       )}
-      <datalist id="lab-names">
+      <datalist id={listId}>
         {LAB_CHOICES.map((n) => (
           <option key={n} value={n} />
         ))}
       </datalist>
       <ul className="fact-list">
         {rows.map((row) => (
-          <FactRow key={row.id} row={row} busy={busy} onPatch={(patch) => {
+          <FactRow key={row.id} row={row} listId={listId} busy={busy} onPatch={(patch) => {
             run(row, patch);
           }} />
         ))}
@@ -132,7 +133,7 @@ export function SourceFacts({
           </ul>
         </div>
       )}
-      <p className="note">外した事実は、経過表・検査・投薬・問題・いま・草案に出なくなります（消してはいないので、戻せます）。整理し直しても、同じ場所の事実には、直した値を引き継ぎます。</p>
+      <p className="note">外した事実は、経過表・検査・投薬・問題・いま・カルテ記載の資料に出なくなります（消してはいないので、戻せます）。整理し直しても、同じ場所の事実には、直した値を引き継ぎます。</p>
     </details>
   );
 }
@@ -145,9 +146,13 @@ function editValue(field: FactEdit['field'], value: string | null): string {
   return showDateTime(value);
 }
 
-function FactRow({ row, busy, onPatch }: { row: Row; busy: boolean; onPatch: (patch: FactPatch) => void }) {
+function FactRow({ row, listId, busy, onPatch }: { row: Row; listId: string; busy: boolean; onPatch: (patch: FactPatch) => void }) {
   const [day, setDay] = useState(row.at?.slice(0, 10) ?? '');
   const [time, setTime] = useState(row.at !== null && row.at.length > 10 ? row.at.slice(11, 16) : '');
+  useEffect(() => {
+    setDay(row.at?.slice(0, 10) ?? '');
+    setTime(row.at !== null && row.at.length > 10 ? row.at.slice(11, 16) : '');
+  }, [row.at]);
   return (
     <li className={row.excluded ? 'fact-row fact-excluded' : 'fact-row'} data-testid="fact-row" data-excluded={row.excluded}>
       <span className="fact-when">{showDateTime(row.at)}</span>
@@ -207,7 +212,7 @@ function FactRow({ row, busy, onPatch }: { row: Row; busy: boolean; onPatch: (pa
             ))}
           </select>
         )}
-        {row.fact === 'observation' && <LabName row={row} busy={busy} onPatch={onPatch} />}
+        {row.fact === 'observation' && <LabName row={row} listId={listId} busy={busy} onPatch={onPatch} />}
         <span className="fact-at">
           <input className="input compact" type="date" aria-label="日" value={day} disabled={busy || row.excluded} onChange={(e) => { setDay(e.target.value); }} data-testid="fact-day" />
           <input className="input compact" type="time" aria-label="時刻" value={time} disabled={busy || row.excluded || day === ''} onChange={(e) => { setTime(e.target.value); }} data-testid="fact-time" />
@@ -229,12 +234,12 @@ function FactRow({ row, busy, onPatch }: { row: Row; busy: boolean; onPatch: (pa
 }
 
 /** 値の項目名を、検査名の表から選び直す（打った名前は記録に入らない：表にない名前はサーバーが断る） */
-function LabName({ row, busy, onPatch }: { row: Row; busy: boolean; onPatch: (patch: FactPatch) => void }) {
+function LabName({ row, listId, busy, onPatch }: { row: Row; listId: string; busy: boolean; onPatch: (patch: FactPatch) => void }) {
   const [name, setName] = useState('');
   const ok = LAB_CHOICES.includes(name) && name !== row.labName;
   return (
     <span className="fact-at">
-      <input className="input compact" list="lab-names" aria-label="項目名" placeholder="項目名を表から選ぶ" value={name} disabled={busy || row.excluded} onChange={(e) => { setName(e.target.value); }} data-testid="fact-labname" />
+      <input className="input compact" list={listId} aria-label="項目名" placeholder="項目名を表から選ぶ" value={name} disabled={busy || row.excluded} onChange={(e) => { setName(e.target.value); }} data-testid="fact-labname" />
       <button
         type="button"
         className="button small"

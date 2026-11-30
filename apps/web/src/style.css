@@ -38,7 +38,7 @@
   --series-spo2: #e87ba4;
   --series-lab: #2a78d6;
   --chart-grid: #e1e0d9;
-  --chart-axis: #898781;
+  --chart-axis: #626865;
   --chart-mark: #3d4b49;
   --chart-band: rgb(18 60 58 / 3.5%);
   --chip-outline: #c9d3d0;
@@ -97,7 +97,7 @@
     --series-spo2: #d55181;
     --series-lab: #3987e5;
     --chart-grid: #2c2c2a;
-    --chart-axis: #898781;
+    --chart-axis: #9aa8a5;
     --chart-mark: #c9d3d0;
     --chart-band: rgb(255 255 255 / 3%);
     --chip-outline: #3a4846;
@@ -4680,3 +4680,21 @@ details.consult-entry[open] > summary {
     --dock-w: 500px;
   }
 }
+
+.panel-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.panel-close-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.retry-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+

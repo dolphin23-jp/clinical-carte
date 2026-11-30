@@ -4,7 +4,7 @@
 // - 先生は直せる：名前（選別を通す）・確からしさ・状態・並べ替え・外す（外したものは下で戻せる）
 // - 判定しない：色を付けない。確からしさ・状態は、書かれたこと（と AI の整理）を語で出すだけ
 import { COURSE_CATEGORY_NAMES, LIST_ACTIVITIES, LIST_ACTIVITY_NAMES, LIST_CERTAINTIES, LIST_CERTAINTY_NAMES, LIST_NAME_MAX, type ListItem, listBasis, type ListPatch, numberedList, threadViews, RESUME_GRACE_MS } from '@clinical-carte/core';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { afterReturn } from './lifecycle.ts';
 import { showDateTime } from './format.ts';
@@ -28,10 +28,18 @@ export function useProblemList(patientId: string, record: PatientRecord | null, 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const tried = useRef<string | null>(null);
-  const build = () => {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const build = useCallback(() => {
     setBusy(true);
     setMessage(null);
     void generateProblemList(patientId).then((r) => {
+      if (!alive.current) return;
       setBusy(false);
       if (r.ok) onChanged();
       else if (r.error === 'unregistered') onLeft();
@@ -39,40 +47,48 @@ export function useProblemList(patientId: string, record: PatientRecord | null, 
         // つながりが切れた（画面を離れたなど。CA-086）：サーバーが仕上げる猶予を待ってから読み直し、まだ古ければ、自動でもう一度組む
         setMessage('つながりが切れました。画面に戻ったら、続きを自動で組み直します。');
         afterReturn(() => {
+          if (!alive.current) return;
           tried.current = null;
           setMessage(null);
           onChanged();
         }, RESUME_GRACE_MS);
-      }
-      else if (r.error !== 'list_empty') setMessage(`プロブレムリストを組み直せませんでした（${say(r.error)}）`);
+      } else if (r.error !== 'list_empty') setMessage(`プロブレムリストを組み直せませんでした（${say(r.error)}）`);
     });
-  };
-  const basis = record === null ? null : listBasis(record.sources);
+  }, [patientId, onChanged, onLeft]);
+  const basis = record === null ? null : listBasis(record.sources, { problems: record.problems, course: record.course });
+  const hasMaterial = record !== null && (record.problems.length > 0 || record.course.length > 0);
+  const listBasisSaved = record?.problemList?.basis ?? null;
+  const organizing = record !== null && record.sources.some((s) => s.organized === null);
   useEffect(() => {
     // 組む材料（記録に書かれた問題・経過の出来事）がなければ、呼ばない（サーバーも断る）
-    if (record === null || basis === null || busy || tried.current === basis || (record.problems.length === 0 && record.course.length === 0)) return;
-    const stale = record.problemList === null || record.problemList.basis !== basis;
-    const organizing = record.sources.some((s) => s.organized === null);
+    if (basis === null || busy || tried.current === basis || !hasMaterial) return;
+    const stale = listBasisSaved !== basis;
     if (!stale || organizing) return;
     tried.current = basis;
     build();
-  });
+  }, [basis, busy, hasMaterial, listBasisSaved, organizing, build]);
   return { busy, message, build };
 }
 
 export function ProblemListView({ patientId, record, builder, onChanged, onLeft }: { patientId: string; record: PatientRecord; builder: ListBuild; onChanged: () => void; onLeft: () => void }) {
   const list = record.problemList;
-  const stale = list === null || list.basis !== listBasis(record.sources);
+  const stale = list === null || list.basis !== listBasis(record.sources, { problems: record.problems, course: record.course });
   const { busy, build } = builder;
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [naming, setNaming] = useState<{ key: string; text: string } | null>(null);
 
-  const patch = (p: ListPatch) => {
+  const patch = (p: ListPatch, onOk?: () => void) => {
+    if (saving) return;
+    setSaving(true);
     setMessage(null);
     void patchProblemList(patientId, p).then((r) => {
-      if (r.ok) onChanged();
-      else if (r.error === 'unregistered') onLeft();
+      setSaving(false);
+      if (r.ok) {
+        onOk?.();
+        onChanged();
+      } else if (r.error === 'unregistered') onLeft();
       else setMessage(say(r.error));
     });
   };
@@ -95,7 +111,7 @@ export function ProblemListView({ patientId, record, builder, onChanged, onLeft 
             AI の整理
           </span>
         </h3>
-        <button type="button" className="button small with-icon" disabled={busy} onClick={build} data-testid="plist-build">
+        <button type="button" className="button small with-icon" disabled={busy || saving} onClick={build} data-testid="plist-build">
           <Icon name="refresh" />
           {busy ? '組んでいます…' : 'AI で組み直す'}
         </button>
@@ -176,6 +192,7 @@ export function ProblemListView({ patientId, record, builder, onChanged, onLeft 
                             className="input compact"
                             value={naming.text}
                             maxLength={LIST_NAME_MAX}
+                            disabled={saving}
                             aria-label="名前を直す"
                             onChange={(e) => {
                               setNaming({ key: item.key, text: e.target.value });
@@ -184,21 +201,33 @@ export function ProblemListView({ patientId, record, builder, onChanged, onLeft 
                           />
                           <button
                             type="button"
-                            className="button small"
-                            disabled={naming.text.trim() === ''}
+                            className="button small primary"
+                            disabled={saving || naming.text.trim() === ''}
                             onClick={() => {
-                              patch({ key: item.key, name: naming.text.trim() });
-                              setNaming(null);
+                              patch({ key: item.key, name: naming.text.trim() }, () => {
+                                setNaming(null);
+                              });
                             }}
                             data-testid="plist-name-save"
                           >
-                            決める
+                            {saving ? '保存中…' : '決める'}
+                          </button>
+                          <button
+                            type="button"
+                            className="button small"
+                            disabled={saving}
+                            onClick={() => {
+                              setNaming(null);
+                            }}
+                          >
+                            やめる
                           </button>
                         </span>
                       ) : (
                         <button
                           type="button"
                           className="button small"
+                          disabled={saving}
                           onClick={() => {
                             setNaming({ key: item.key, text: item.name });
                           }}
@@ -208,7 +237,9 @@ export function ProblemListView({ patientId, record, builder, onChanged, onLeft 
                         </button>
                       )}
                       <select
+                        className="input compact"
                         value={item.certainty}
+                        disabled={saving}
                         aria-label="確からしさ"
                         onChange={(e) => {
                           patch({ key: item.key, certainty: e.target.value as ListItem['certainty'] });
@@ -222,7 +253,9 @@ export function ProblemListView({ patientId, record, builder, onChanged, onLeft 
                         ))}
                       </select>
                       <select
+                        className="input compact"
                         value={item.activity}
+                        disabled={saving}
                         aria-label="状態"
                         onChange={(e) => {
                           patch({ key: item.key, activity: e.target.value as ListItem['activity'] });
@@ -235,13 +268,13 @@ export function ProblemListView({ patientId, record, builder, onChanged, onLeft 
                           </option>
                         ))}
                       </select>
-                      <button type="button" className="button small" disabled={i === 0} onClick={() => { patch({ key: item.key, move: 'up' }); }}>
+                      <button type="button" className="button small" aria-label="上へ" disabled={saving || i === 0} onClick={() => { patch({ key: item.key, move: 'up' }); }}>
                         ↑
                       </button>
-                      <button type="button" className="button small" disabled={i === shown.length - 1} onClick={() => { patch({ key: item.key, move: 'down' }); }}>
+                      <button type="button" className="button small" aria-label="下へ" disabled={saving || i === shown.length - 1} onClick={() => { patch({ key: item.key, move: 'down' }); }}>
                         ↓
                       </button>
-                      <button type="button" className="button small" onClick={() => { patch({ key: item.key, hidden: true }); }} data-testid="plist-hide">
+                      <button type="button" className="button small" disabled={saving} onClick={() => { patch({ key: item.key, hidden: true }); }} data-testid="plist-hide">
                         外す
                       </button>
                     </div>
@@ -260,7 +293,7 @@ export function ProblemListView({ patientId, record, builder, onChanged, onLeft 
             {hidden.map((item) => (
               <li key={item.key} className="fact-row">
                 <span className="fact-main">{item.name}</span>
-                <button type="button" className="button small" onClick={() => { patch({ key: item.key, hidden: false }); }}>
+                <button type="button" className="button small" disabled={saving} onClick={() => { patch({ key: item.key, hidden: false }); }}>
                   戻す
                 </button>
               </li>

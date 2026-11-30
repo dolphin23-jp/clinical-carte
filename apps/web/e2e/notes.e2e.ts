@@ -163,8 +163,14 @@ describe('カルテ記載（段I）', () => {
     await page.getByTestId('doc-edit-text').first().fill('咳は減った。夜間も眠れている');
     await page.getByTestId('doc-edit').click();
     expect(await page.getByTestId('doc-origin').textContent()).toBe('AI が書いて先生が直した');
+    // 未保存の直しがある状態で「出し直す」を押すと、上書きの確認が出る
+    await page.getByTestId('doc-generate').click();
+    await page.getByTestId('doc-generate-confirm').waitFor();
+    await page.getByRole('button', { name: 'やめる' }).click();
+    expect(await page.locator('[data-key="s"]').textContent()).toContain('夜間も眠れている');
     await page.getByTestId('doc-save').click();
     await expect.poll(() => page.getByTestId('doc-state').textContent()).toBe('保存しました');
+    expect(await page.getByTestId('doc-done').textContent()).toContain('保存しました');
     await expect.poll(() => page.getByTestId('doc-saved-item').count()).toBe(1);
     expect(await page.getByTestId('doc-saved-item').textContent()).toContain('AI が書いて先生が直した');
     // 開いて直す：数の印は、AI を使わずに付く

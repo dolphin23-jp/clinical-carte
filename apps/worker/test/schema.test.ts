@@ -94,6 +94,25 @@ describe('表の用意', () => {
     expect(tables(db)).toEqual(['devices', 'entrance_daily', 'schema_migrations']);
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 2 });
   });
+
+  test('別の起動が同時に同じ migration を適用し終えていても、失敗にせず次へ進む', async () => {
+    const db = openDb({ empty: true });
+    await ensureSchema(db, MIGRATIONS.slice(0, 1));
+    let raced = false;
+    const racing: Db = {
+      prepare: (sql) => db.prepare(sql),
+      batch: async (statements) => {
+        if (!raced) {
+          raced = true;
+          await ensureSchema(db, MIGRATIONS.slice(0, 2));
+          throw new Error('duplicate table');
+        }
+        return db.batch(statements);
+      },
+    };
+    expect(await ensureSchema(racing, MIGRATIONS.slice(0, 3))).toBe(1);
+    expect(tables(db)).toContain('patients');
+  });
 });
 
 describe('同じ起動の中では、1回だけ確かめる', () => {

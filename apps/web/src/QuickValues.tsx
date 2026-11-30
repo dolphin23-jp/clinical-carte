@@ -12,9 +12,10 @@ export function QuickValues({ kind, disabled, onCompose }: { kind: 'vital' | 'la
   const [bad, setBad] = useState<string[]>([]);
 
   const fields: readonly QuickField[] = kind === 'vital' ? VITAL_FIELDS : (LAB_SETS[setIndex]?.items ?? []).map((name) => ({ name, label: name, unit: '' }));
+  const allFields: readonly QuickField[] = kind === 'vital' ? VITAL_FIELDS : LAB_SETS.flatMap((s) => s.items.map((name) => ({ name, label: name, unit: '' })));
 
   const apply = () => {
-    const r = composeValues(fields, values);
+    const r = composeValues(allFields, values);
     if ('bad' in r) {
       setBad(r.bad);
       return;
@@ -53,13 +54,13 @@ export function QuickValues({ kind, disabled, onCompose }: { kind: 'vital' | 'la
                   className={i === setIndex ? 'chip small on' : 'chip small'}
                   onClick={() => {
                     setSetIndex(i);
-                    setValues({});
                     setBad([]);
                   }}
                   disabled={disabled}
                   data-testid={`labset-${String(i)}`}
                 >
                   {s.label}
+                  {s.items.some((name) => (values[name] ?? '').trim() !== '') && '・'}
                 </button>
               ))}
             </div>
@@ -73,8 +74,11 @@ export function QuickValues({ kind, disabled, onCompose }: { kind: 'vital' | 'la
                 </span>
                 <input
                   className={bad.includes(f.label) ? 'input quick-input bad' : 'input quick-input'}
-                  inputMode="decimal"
+                  inputMode={kind === 'vital' ? 'decimal' : 'text'}
                   autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={values[f.name] ?? ''}
                   onChange={(e) => {
                     setValues({ ...values, [f.name]: e.target.value });

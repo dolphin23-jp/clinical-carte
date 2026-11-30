@@ -147,10 +147,46 @@ export function App() {
               )}
             </div>
           </section>
-          {showSelfCheck && <SelfCheck onLeft={toRegister} />}
-          {showOrganizeCheck && <OrganizeCheck onLeft={toRegister} />}
-          {showBooks && <BookKey onLeft={toRegister} />}
-          {showDevices && <Devices onLeft={toRegister} />}
+          {showSelfCheck && (
+            <div className="panel-wrap">
+              <div className="panel-close-bar">
+                <button type="button" className="button small" onClick={() => { setShowSelfCheck(false); }} data-testid="close-selfcheck">
+                  選別の評価を閉じる
+                </button>
+              </div>
+              <SelfCheck onLeft={toRegister} />
+            </div>
+          )}
+          {showOrganizeCheck && (
+            <div className="panel-wrap">
+              <div className="panel-close-bar">
+                <button type="button" className="button small" onClick={() => { setShowOrganizeCheck(false); }} data-testid="close-organizecheck">
+                  整理の評価を閉じる
+                </button>
+              </div>
+              <OrganizeCheck onLeft={toRegister} />
+            </div>
+          )}
+          {showBooks && (
+            <div className="panel-wrap">
+              <div className="panel-close-bar">
+                <button type="button" className="button small" onClick={() => { setShowBooks(false); }} data-testid="close-bookkey">
+                  書籍の参照元を閉じる
+                </button>
+              </div>
+              <BookKey onLeft={toRegister} />
+            </div>
+          )}
+          {showDevices && (
+            <div className="panel-wrap">
+              <div className="panel-close-bar">
+                <button type="button" className="button small" onClick={() => { setShowDevices(false); }} data-testid="close-devices">
+                  登録した端末を閉じる
+                </button>
+              </div>
+              <Devices onLeft={toRegister} />
+            </div>
+          )}
         </main>
       )}
     </div>

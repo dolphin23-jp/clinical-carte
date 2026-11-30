@@ -298,13 +298,10 @@ describe('検査値の推移', () => {
       await page.getByTestId('labset-0').click();
       await page.getByTestId('quick-WBC').fill(wbc);
       await page.getByTestId('labset-1').click();
+      expect(await page.getByTestId('labset-0').textContent()).toContain('・'); // 組を替えても前の組の値が残る印
       await page.getByTestId('quick-CRP').fill(crp);
       await page.getByTestId('quick-apply').click();
-      expect(await page.getByTestId('text').inputValue()).toBe(`CRP ${crp}`); // 組を替えると、前の組の欄は空になる
-      await page.getByTestId('labset-0').click();
-      await page.getByTestId('quick-WBC').fill(wbc);
-      await page.getByTestId('quick-apply').click();
-      expect(await page.getByTestId('text').inputValue()).toBe(`CRP ${crp} WBC ${wbc}`);
+      expect(await page.getByTestId('text').inputValue()).toBe(`WBC ${wbc} CRP ${crp}`);
       await sendAndWait(page);
     }
     await page.getByTestId('tab-course').click();

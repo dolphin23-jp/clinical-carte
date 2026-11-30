@@ -156,7 +156,11 @@ export function TrendGrid({ trends, priority = new Set<string>(), patient = null
   const rest = plotted.filter((t) => !priority.has(t.name));
   const groups = new Map<string, LabTrend[]>();
   for (const t of rest) groups.set(groupOf(t.name), [...(groups.get(groupOf(t.name)) ?? []), t]);
-  const ordered = [...groups.entries()].sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]));
+  const rank = (g: string): number => {
+    const i = GROUP_ORDER.indexOf(g);
+    return i === -1 ? GROUP_ORDER.length : i;
+  };
+  const ordered = [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
   const openAll = plotted.length <= OPEN_ALL_MAX;
   return (
     <div className="trends" data-testid="trends">

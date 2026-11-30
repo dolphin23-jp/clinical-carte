@@ -20,12 +20,19 @@ async function applied(db: Db): Promise<Set<string>> {
  * 適用した件数を返す。2つの要求が同時に動いても、名前の控えは重ならない（INSERT OR IGNORE）。
  */
 export async function ensureSchema(db: Db, migrations: readonly Migration[] = MIGRATIONS): Promise<number> {
-  const done = await applied(db);
+  let done = await applied(db);
   let count = 0;
   for (const migration of migrations) {
     if (done.has(migration.name)) continue;
-    await db.batch([...migration.statements.map((sql) => db.prepare(sql)), db.prepare('INSERT OR IGNORE INTO schema_migrations (name) VALUES (?)').bind(migration.name)]);
-    count += 1;
+    try {
+      await db.batch([...migration.statements.map((sql) => db.prepare(sql)), db.prepare('INSERT OR IGNORE INTO schema_migrations (name) VALUES (?)').bind(migration.name)]);
+      count += 1;
+      done.add(migration.name);
+    } catch (error) {
+      // 別の起動が同時に同じ migration を適用し終えた場合だけ続行する
+      done = await applied(db);
+      if (!done.has(migration.name)) throw error;
+    }
   }
   return count;
 }

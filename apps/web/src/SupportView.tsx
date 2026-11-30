@@ -72,7 +72,7 @@ export function useSupport(patientId: string, record: PatientRecord | null, list
   useEffect(() => {
     if (record === null || basis === null || list === null || busy || listBusy || tried.current === basis || !hasActive(record)) return;
     // プロブレムリストが記録に追いついてから（リストを組み直すと、支援の印も変わる）
-    const listFresh = list.basis === listBasis(record.sources);
+    const listFresh = list.basis === listBasis(record.sources, { problems: record.problems, course: record.course });
     const organizing = record.sources.some((s) => s.organized === null);
     const stale = record.support === null || record.support.basis !== basis;
     if (!listFresh || organizing || !stale) return;

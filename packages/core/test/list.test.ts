@@ -85,10 +85,14 @@ describe('AI のプロブレムリスト', () => {
     expect(applyListPatch(items, { key: 'c', move: 'down' })?.map((i) => i.key)).toEqual(['a', 'x', 'b', 'c']);
   });
 
-  test('元の記録の印：記載が増えた・整理が終わると変わる', () => {
+  test('元の記録の印：記載が増えた・整理が終わった・整理し直した・文を直すと変わる', () => {
     const a = listBasis([{ id: '01A', organized: null }]);
-    const b = listBasis([{ id: '01A', organized: 'done' }]);
-    const c = listBasis([{ id: '01A', organized: 'done' }, { id: '01B', organized: null }]);
-    expect(new Set([a, b, c]).size).toBe(3);
+    const b = listBasis([{ id: '01A', organized: 'done', organizedVersion: 'org-1', text: '発熱' }]);
+    const c = listBasis([{ id: '01A', organized: 'done', organizedVersion: 'org-2', text: '発熱' }]);
+    const d = listBasis([{ id: '01A', organized: 'done', organizedVersion: 'org-2', text: '発熱\n追記' }]);
+    const e = listBasis([{ id: '01A', organized: 'done' }, { id: '01B', organized: null }]);
+    const f = listBasis([{ id: '01A', organized: 'done', organizedVersion: 'org-2', text: '発熱' }], { problems: [{ id: '01P1' }], course: [] });
+    const g = listBasis([{ id: '01A', organized: 'done', organizedVersion: 'org-2', text: '発熱' }], { problems: [{ id: '01P2' }], course: [] });
+    expect(new Set([a, b, c, d, e, f, g]).size).toBe(7);
   });
 });

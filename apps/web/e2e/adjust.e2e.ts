@@ -189,4 +189,23 @@ describe('記載を調節する', () => {
     expect(await page.content()).not.toContain(NAME);
     await expect.poll(() => page.getByTestId('segment-label').count()).toBeGreaterThan(0);
   });
+
+  test('患者の年齢・性別を直し、記載に続きを足した完了メッセージが消えずに残る', async () => {
+    const page = await openWithNote();
+    await page.getByTestId('encounter-details').locator(':scope > summary').click();
+    await page.getByTestId('edit-patient').click();
+    await page.getByTestId('edit-age').fill('75');
+    await page.getByRole('radio', { name: '女', exact: true }).check();
+    await page.getByTestId('save-patient').click();
+    await expect.poll(() => page.getByTestId('headline').textContent()).toContain('75歳 女');
+
+    await page.getByTestId('tab-notes').click();
+    const append = page.getByTestId('append').first();
+    await append.locator(':scope > summary').click();
+    await append.getByTestId('append-text').fill('追記：夜間は発熱なし。');
+    await append.getByTestId('append-save').click();
+    await expect.poll(() => page.getByTestId('source').first().textContent()).toContain('追記：夜間は発熱なし。');
+    await expect.poll(() => page.getByTestId('append-message').first().textContent()).toContain('続きを足し、整理し直しました');
+    expect(await fits(page)).toBe(true);
+  });
 });

@@ -88,6 +88,7 @@ import {
   getEncounter,
   getPatient,
   getRecord,
+  getSource,
   latestHandoffs,
   listOrderTemplates,
   listPatients,
@@ -171,6 +172,7 @@ const docReply = (r: SaveOutcome): Reply => {
   if (r.ok) return reply(200, { id: r.id });
   if (r.error === 'not_found') return missing();
   if (r.error === 'bad_request' || r.error === 'empty') return bad();
+  if (r.error === 'ai_limit') return reply(429, { error: 'ai_limit' });
   if (r.error === 'ai') return aiFailed(r.failure);
   return reply(422, { error: 'selection_failed' });
 };
@@ -362,6 +364,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
   if (organize && method === 'POST') {
     const id = organize[1] ?? '';
     if (!isUlid(id)) return bad();
+    if ((await getSource(db, id)) === null) return missing();
     if (deps.organizer === null) return reply(503, { error: 'no_ai' });
     if (deps.dailyAiLimit > 0 && (await callsOn(db, today)) >= deps.dailyAiLimit) return reply(429, { error: 'ai_limit' });
     await countCall(db, today);
@@ -729,8 +732,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     const body = await readBody(request, DocumentNew);
     if (body === null) return bad();
     if (deps.selector === null) return reply(503, { error: 'no_ai' });
-    if (!(await gate.take())) return reply(429, { error: 'ai_limit' });
-    return docReply(await addDocument(db, encounterId, body, deps.selector, runtime));
+    return docReply(await addDocument(db, encounterId, body, deps.selector, gate, runtime));
   }
   const oneDoc = /^\/api\/documents\/([^/]+)$/.exec(path);
   if (oneDoc && method === 'PATCH') {
@@ -739,8 +741,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     const body = await readBody(request, DocumentPatch);
     if (body === null) return bad();
     if (deps.selector === null) return reply(503, { error: 'no_ai' });
-    if (!(await gate.take())) return reply(429, { error: 'ai_limit' });
-    return docReply(await patchDocument(db, id, body, deps.selector, runtime));
+    return docReply(await patchDocument(db, id, body, deps.selector, gate, runtime));
   }
   if (oneDoc && method === 'DELETE') {
     const id = oneDoc[1] ?? '';
@@ -756,8 +757,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     const body = await readBody(request, HandoffNew);
     if (body === null) return bad();
     if (deps.selector === null) return reply(503, { error: 'no_ai' });
-    if (!(await gate.take())) return reply(429, { error: 'ai_limit' });
-    return docReply(await addHandoff(db, encounterId, body, deps.selector, runtime));
+    return docReply(await addHandoff(db, encounterId, body, deps.selector, gate, runtime));
   }
   const oneHandoff = /^\/api\/handoffs\/([^/]+)$/.exec(path);
   if (oneHandoff && method === 'PATCH') {
@@ -766,8 +766,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     const body = await readBody(request, HandoffPatch);
     if (body === null) return bad();
     if (deps.selector === null) return reply(503, { error: 'no_ai' });
-    if (!(await gate.take())) return reply(429, { error: 'ai_limit' });
-    return docReply(await patchHandoff(db, id, body, deps.selector, runtime));
+    return docReply(await patchHandoff(db, id, body, deps.selector, gate, runtime));
   }
   if (oneHandoff && method === 'DELETE') {
     const id = oneHandoff[1] ?? '';
@@ -854,6 +853,9 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     if (!isUlid(id)) return bad();
     const body = await readBody(request, SourceAppend);
     if (body === null) return bad();
+    const existing = await getSource(db, id);
+    if (existing === null) return missing();
+    if (existing.text.length + 1 + body.text.trim().length > TEXT_LIMIT) return reply(400, { error: 'too_long' });
     if (deps.selector === null) return reply(503, { error: 'no_ai' });
     if (deps.dailyAiLimit > 0 && (await callsOn(db, today)) >= deps.dailyAiLimit) return reply(429, { error: 'ai_limit' });
     await countCall(db, today);
@@ -875,6 +877,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     if (!isUlid(id)) return bad();
     const body = await readBody(request, SourceTextPut);
     if (body === null) return bad();
+    if ((await getSource(db, id)) === null) return missing();
     if (deps.selector === null) return reply(503, { error: 'no_ai' });
     if (deps.dailyAiLimit > 0 && (await callsOn(db, today)) >= deps.dailyAiLimit) return reply(429, { error: 'ai_limit' });
     await countCall(db, today);
@@ -917,6 +920,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     if (method === 'POST') {
       const body = await readBody(request, SelfCheckRequest);
       if (body === null) return bad();
+      if (!selfCheckCases().some((c) => c.id === body.id)) return missing();
       if (deps.selector === null) return reply(503, { error: 'no_ai' });
       if (deps.dailyAiLimit > 0 && (await callsOn(db, today)) >= deps.dailyAiLimit) return reply(429, { error: 'ai_limit' });
       await countCall(db, today);
@@ -939,6 +943,7 @@ export async function recordApi(request: Request, path: string, deps: RecordDeps
     if (method === 'POST') {
       const body = await readBody(request, OrganizeCheckRequest);
       if (body === null) return bad();
+      if (!organizeCheckCases().some((c) => c.id === body.id)) return missing();
       if (deps.organizer === null) return reply(503, { error: 'no_ai' });
       if (deps.dailyAiLimit > 0 && (await callsOn(db, today)) >= deps.dailyAiLimit) return reply(429, { error: 'ai_limit' });
       await countCall(db, today);

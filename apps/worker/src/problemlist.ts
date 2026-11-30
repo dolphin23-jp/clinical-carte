@@ -6,6 +6,8 @@ import {
   carryListEdits,
   checkProblemList,
   type CheckedList,
+  compareDateTime,
+  foldedObservationIds,
   japanDateTime,
   type ListCourse,
   type ListItem,
@@ -17,6 +19,7 @@ import {
   MEDICATION_ACTION_NAMES,
   EVENT_KIND_NAMES,
   problemNotes,
+  READ_VALUES_KINDS,
   threadViews,
   ulid,
   ULID_RANDOM_BYTES,
@@ -38,6 +41,7 @@ export function listInputOf(record: PatientRecord) {
   const views = threadViews(record.problemThreads, record.problems).threads;
   const all = views.flatMap((t) => t.mentions);
   const textOf = new Map(record.sources.map((s) => [s.id, s.text]));
+  const kindOf = new Map(record.sources.map((s) => [s.id, s.kind]));
   const threads: ListThread[] = views.map((t) => {
     const notes = problemNotes(t.mentions, record.segments, all);
     const lastSource = notes.at(-1)?.sourceId;
@@ -55,12 +59,25 @@ export function listInputOf(record: PatientRecord) {
     const fact = record.medications.find((m) => m.id === last?.id);
     return { name: line.name, last: `${fact?.at ?? '日時不明'} ${fact?.action === null || fact?.action === undefined ? '動きの記載なし' : MEDICATION_ACTION_NAMES[fact.action]}${fact?.doseText === null || fact?.doseText === undefined ? '' : ` ${fact.doseText}`}` };
   });
-  const byName = new Map<string, string[]>();
-  for (const o of record.observations.filter((x) => !x.excluded && x.kind === 'lab')) {
+  const liveObs = record.observations.filter((x) => !x.excluded);
+  const folded = foldedObservationIds(liveObs, (id) => READ_VALUES_KINDS.includes(kindOf.get(id) ?? 'unsorted'));
+  const byName = new Map<string, { at: string | null; id: string; text: string }[]>();
+  for (const o of liveObs.filter((x) => x.kind === 'lab' && !folded.has(x.id))) {
     const key = o.name ?? o.nameRaw;
-    byName.set(key, [...(byName.get(key) ?? []), `${o.at ?? '日時不明'} ${o.comparator ?? ''}${o.valueText}${o.unit === null ? '' : ` ${o.unit}`}`]);
+    const list = byName.get(key) ?? [];
+    list.push({ at: o.at, id: o.id, text: `${o.at ?? '日時不明'} ${o.comparator ?? ''}${o.valueText}${o.unit === null ? '' : ` ${o.unit}`}` });
+    byName.set(key, list);
   }
-  const labs = [...byName].map(([name, values]) => ({ name, values: values.slice(-5).join('、') })).slice(0, 60);
+  const labs = [...byName]
+    .map(([name, items]) => ({
+      name,
+      values: items
+        .sort((a, b) => compareDateTime(a.at, b.at) || a.id.localeCompare(b.id))
+        .slice(-5)
+        .map((x) => x.text)
+        .join('、'),
+    }))
+    .slice(0, 60);
   return { patient: { age: record.patient.age, sex: record.patient.sex === 'male' ? '男' : record.patient.sex === 'female' ? '女' : 'その他・不明' }, threads, course, events, medications, labs, previous: record.problemList?.items ?? [] };
 }
 
@@ -86,7 +103,7 @@ export async function generateList(db: Db, patientId: string, organizer: Organiz
     .prepare(
       'INSERT INTO problem_lists (patient_id, made_at, prompt_version, basis, items) VALUES (?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET made_at = excluded.made_at, prompt_version = excluded.prompt_version, basis = excluded.basis, items = excluded.items',
     )
-    .bind(patientId, japanDateTime(runtime.now()), PLIST_PROMPT_VERSION, listBasis(record.sources), JSON.stringify(items))
+    .bind(patientId, japanDateTime(runtime.now()), PLIST_PROMPT_VERSION, listBasis(record.sources, { problems: record.problems, course: record.course }), JSON.stringify(items))
     .run();
   return { ok: true, items, rejected: checked.rejected, shapes: checked.shapes };
 }
