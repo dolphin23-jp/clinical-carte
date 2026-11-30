@@ -8,11 +8,12 @@ import { Icon } from './Icon.tsx';
 
 export function DayStrip({ days, selected, onSelect }: { days: readonly StripDay[]; selected: string | null; onSelect: (day: string | null) => void }) {
   const row = useRef<HTMLDivElement>(null);
+  const lastDay = days.at(-1)?.day ?? '';
   // はじめは、いちばん新しい日が見えるように、右の端へ（DOM の scrollLeft。style は使わない：CSP）
   useEffect(() => {
     const el = row.current;
     if (el !== null) el.scrollLeft = el.scrollWidth;
-  }, [days.length]);
+  }, [days.length, lastDay]);
   if (days.length === 0) return null;
   const index = selected === null ? -1 : days.findIndex((d) => d.day === selected);
   const move = (dir: -1 | 1) => {
@@ -109,7 +110,7 @@ export function DayStrip({ days, selected, onSelect }: { days: readonly StripDay
             日を外す
           </button>
         )}
-        <button type="button" className="chip small with-icon" disabled={index === days.length - 1} onClick={() => { move(1); }} data-testid="day-next">
+        <button type="button" className="chip small with-icon" disabled={index < 0 || index === days.length - 1} onClick={() => { move(1); }} data-testid="day-next">
           次の日
           <Icon name="chevron" />
         </button>

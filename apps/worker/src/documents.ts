@@ -201,7 +201,7 @@ function history(db: Db, runtime: Runtime, patientId: string, documentId: string
     .bind(ulid(runtime.now(), runtime.randomBytes(ULID_RANDOM_BYTES)), patientId, japanDateTime(runtime.now()), documentId, action, origin);
 }
 
-export type SaveOutcome = { readonly ok: true; readonly id: string } | { readonly ok: false; readonly error: 'not_found' | 'bad_request' } | Exclude<SelectOutcome, { ok: true }>;
+export type SaveOutcome = { readonly ok: true; readonly id: string } | { readonly ok: false; readonly error: 'not_found' | 'bad_request' | 'ai_limit' } | Exclude<SelectOutcome, { ok: true }>;
 
 /** 見出しごとの文を、1回の選別に通す（中身のない見出しは通さず、空のまま） */
 async function selectSections<T extends { readonly key: string; readonly text: string }>(sections: readonly T[], selector: Selector): Promise<{ ok: true; sections: T[] } | Exclude<SelectOutcome, { ok: true }>> {
@@ -215,10 +215,11 @@ async function selectSections<T extends { readonly key: string; readonly text: s
   return { ok: true, sections: sections.map((x) => ({ ...x, text: byKey.get(x.key) ?? '' })) };
 }
 
-export async function addDocument(db: Db, encounterId: string, body: DocumentNew, selector: Selector, runtime: Runtime): Promise<SaveOutcome> {
+export async function addDocument(db: Db, encounterId: string, body: DocumentNew, selector: Selector, gate: CallGate, runtime: Runtime): Promise<SaveOutcome> {
   const encounter = await getEncounter(db, encounterId);
   if (encounter === null) return { ok: false, error: 'not_found' };
   if (!sectionsFit(body.type, body.sections)) return { ok: false, error: 'bad_request' };
+  if (!(await gate.take())) return { ok: false, error: 'ai_limit' };
   const selected = await selectSections(body.sections, selector);
   if (!selected.ok) return selected;
   const id = ulid(runtime.now(), runtime.randomBytes(ULID_RANDOM_BYTES));
@@ -235,12 +236,13 @@ export async function addDocument(db: Db, encounterId: string, body: DocumentNew
 }
 
 /** 残した記載を直す（文は選別を通す。AI が書いたものは「AI が書いて先生が直した」になる） */
-export async function patchDocument(db: Db, id: string, patch: DocumentPatch, selector: Selector, runtime: Runtime): Promise<SaveOutcome> {
+export async function patchDocument(db: Db, id: string, patch: DocumentPatch, selector: Selector, gate: CallGate, runtime: Runtime): Promise<SaveOutcome> {
   const row = await db.prepare(`SELECT patient_id, ${DOCUMENT_COLUMNS} FROM documents WHERE id = ?`).bind(id).first();
   const doc = row === null ? null : documentOf(row);
   const patientId = row?.['patient_id'];
   if (doc === null || typeof patientId !== 'string') return { ok: false, error: 'not_found' };
   if (!sectionsFit(doc.type, patch.sections)) return { ok: false, error: 'bad_request' };
+  if (!(await gate.take())) return { ok: false, error: 'ai_limit' };
   const selected = await selectSections(patch.sections, selector);
   if (!selected.ok) return selected;
   const origin = doc.origin === 'self' ? 'self' : 'ai_edited';
@@ -255,10 +257,11 @@ export async function patchDocument(db: Db, id: string, patch: DocumentPatch, se
 // 申し送り（段K7。CA-067）を残す・直す・消す：重症度は、先生が選んだもの（頼みの severity）だけ。文は選別（C-1）を通す。
 // 残した・直した・消した記録は、カルテ記載と同じ document_history（文は入らない）
 
-export async function addHandoff(db: Db, encounterId: string, body: HandoffNew, selector: Selector, runtime: Runtime): Promise<SaveOutcome> {
+export async function addHandoff(db: Db, encounterId: string, body: HandoffNew, selector: Selector, gate: CallGate, runtime: Runtime): Promise<SaveOutcome> {
   const encounter = await getEncounter(db, encounterId);
   if (encounter === null) return { ok: false, error: 'not_found' };
   if (!sectionsFit('handoff', body.sections)) return { ok: false, error: 'bad_request' };
+  if (!(await gate.take())) return { ok: false, error: 'ai_limit' };
   const selected = await selectSections(body.sections, selector);
   if (!selected.ok) return selected;
   const id = ulid(runtime.now(), runtime.randomBytes(ULID_RANDOM_BYTES));
@@ -273,12 +276,13 @@ export async function addHandoff(db: Db, encounterId: string, body: HandoffNew, 
   return { ok: true, id };
 }
 
-export async function patchHandoff(db: Db, id: string, patch: HandoffPatch, selector: Selector, runtime: Runtime): Promise<SaveOutcome> {
+export async function patchHandoff(db: Db, id: string, patch: HandoffPatch, selector: Selector, gate: CallGate, runtime: Runtime): Promise<SaveOutcome> {
   const row = await db.prepare(`SELECT patient_id, ${HANDOFF_COLUMNS} FROM handoffs WHERE id = ?`).bind(id).first();
   const handoff = handoffOf(row);
   const patientId = row?.['patient_id'];
   if (handoff === null || typeof patientId !== 'string') return { ok: false, error: 'not_found' };
   if (!sectionsFit('handoff', patch.sections)) return { ok: false, error: 'bad_request' };
+  if (!(await gate.take())) return { ok: false, error: 'ai_limit' };
   const selected = await selectSections(patch.sections, selector);
   if (!selected.ok) return selected;
   // 重症度だけを選び直した（文が同じ）なら、誰の文かは変えない

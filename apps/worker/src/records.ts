@@ -660,8 +660,8 @@ export async function listPatients(db: Db): Promise<PatientSummary[]> {
   const [patients, encounters, sourceRows, problemRows, threadRows, listRows, handoffRows] = await Promise.all([
     db.prepare('SELECT id, age, age_on, sex, created_on FROM patients ORDER BY id').all(),
     db.prepare('SELECT id, patient_id, kind, started, ended FROM encounters ORDER BY started, id').all(),
-    // 文の中身は読まない（日時と、どの受診かだけ）
-    db.prepare('SELECT patient_id, encounter_id, at, entered_at FROM sources ORDER BY id').all(),
+    // 文の中身は読まない（受診ごとの件数と最新日時だけを SQL で集計する）
+    db.prepare('SELECT patient_id, encounter_id, COUNT(*) AS n, MAX(at) AS max_at, MAX(entered_at) AS max_entered FROM sources GROUP BY patient_id, encounter_id').all(),
     db.prepare(`SELECT patient_id, ${PROBLEM_COLUMNS} FROM problems ORDER BY source_id, span_start`).all(),
     db.prepare(`SELECT patient_id, ${THREAD_COLUMNS} FROM problem_threads ORDER BY id`).all(),
     // AI のプロブレムリスト（CA-057）：回診リストの問題を、リストの番号と名前にする（2026-11-22）
@@ -683,10 +683,11 @@ export async function listPatients(db: Db): Promise<PatientSummary[]> {
     }
     return out;
   };
-  const sources = group(sourceRows.results, (row) => {
+  const sourceAggs = group(sourceRows.results, (row) => {
     const encounterId = text(row, 'encounter_id');
-    const enteredAt = text(row, 'entered_at');
-    return encounterId === null || enteredAt === null ? null : { encounterId, at: text(row, 'at'), enteredAt };
+    const enteredAt = text(row, 'max_entered');
+    const count = int(row, 'n');
+    return encounterId === null || enteredAt === null || count === null ? null : { encounterId, at: text(row, 'max_at'), enteredAt, count };
   });
   const problems = group(problemRows.results, toProblem);
   const threads = group(threadRows.results, toThread);
@@ -708,11 +709,12 @@ export async function listPatients(db: Db): Promise<PatientSummary[]> {
     .map(toPatient)
     .filter(present)
     .map((patient) => {
-      const own = sources.get(patient.id) ?? [];
+      const own = sourceAggs.get(patient.id) ?? [];
       const encounter = latest.get(patient.id) ?? null;
       const round = roundSummary({ encounter: { id: encounter?.id ?? '' }, sources: own, threads: threads.get(patient.id) ?? [], mentions: problems.get(patient.id) ?? [], list: lists.get(patient.id) ?? [] });
       const last = latestHandoff((handoffs.get(patient.id) ?? []).filter((h) => h.encounterId === encounter?.id));
-      return { patient, latest: encounter, sources: own.length, round, handoff: last === null ? null : { id: last.id, day: last.day, severity: last.severity } };
+      const total = own.reduce((sum, s) => sum + s.count, 0);
+      return { patient, latest: encounter, sources: total, round, handoff: last === null ? null : { id: last.id, day: last.day, severity: last.severity } };
     })
     // いちばん新しい受診の開始が新しい順（受け持ち中の患者が上に来る）
     .sort((a, b) => (b.latest?.start ?? '').localeCompare(a.latest?.start ?? '') || b.patient.id.localeCompare(a.patient.id));

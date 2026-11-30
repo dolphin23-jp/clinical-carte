@@ -205,7 +205,8 @@ export function DocumentView({
   const [talk, setTalk] = useKept<readonly { role: 'doctor' | 'ai'; text: string }[]>(k('talk'), []);
   const [ask, setAsk] = useKept(k('ask'), '');
   const [message, setMessage] = useKept<string | null>(k('message'), null);
-  const [askRegenerate, setAskRegenerate] = useState(false);
+  const [doneMessage, setDoneMessage] = useState<string | null>(null);
+  const [pendingDiscard, setPendingDiscard] = useState<{ label: string; run: () => void } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   // 申し送りの受け手の確認（残さない。画面のメモリだけ）
   const [received, setReceived] = useKept(k('received'), false);
@@ -278,7 +279,8 @@ export function DocumentView({
   const generate = () => {
     setBusy('generate');
     setMessage(null);
-    setAskRegenerate(false);
+    setDoneMessage(null);
+    setPendingDiscard(null);
     void resendAfterReturn(() => generateDocument(encounter.id, { type, day, web }), away).then((r) => {
       setBusy(null);
       if (!r.ok) {
@@ -314,6 +316,7 @@ export function DocumentView({
     const instruction = ask.trim();
     setBusy('revise');
     setMessage(null);
+    setDoneMessage(null);
     void resendAfterReturn(
       () => reviseDocument(encounter.id, { type: work.type, day: work.day, web: false, sections: work.sections.map((x) => ({ key: x.key, text: x.text })), instruction, history: talk }),
       away,
@@ -353,12 +356,14 @@ export function DocumentView({
     if (work.type === 'handoff' && work.severity === null) return;
     setBusy('save');
     setMessage(null);
+    setDoneMessage(null);
     const sections = work.sections.map((x) => ({ key: x.key, text: x.text, refs: [...x.refs] }));
     const done = (id: string) => {
       setBusy(null);
       setWork({ ...work, savedId: id, dirty: false });
       setEditing(false);
-      setMessage('保存しました（文は選別を通しています。名前などは置き換わります）。');
+      setPendingDiscard(null);
+      setDoneMessage('保存しました（文は選別を通しています。名前などは置き換わります）。');
       onChanged();
     };
     if (work.type === 'handoff' && work.severity !== null) {
@@ -397,6 +402,8 @@ export function DocumentView({
     const doc = saved.find((d) => d.id === id);
     if (doc === undefined) return;
     setMessage(null);
+    setDoneMessage(null);
+    setPendingDiscard(null);
     setUndo([]);
     setTalk([]);
     setEditing(false);
@@ -427,6 +434,8 @@ export function DocumentView({
 
   const startBlank = () => {
     setMessage(null);
+    setDoneMessage(null);
+    setPendingDiscard(null);
     setUndo([]);
     setTalk([]);
     setReceived(false);
@@ -435,6 +444,12 @@ export function DocumentView({
     void documentBacking(encounter.id, { type, day }).then((r) => {
       if (r.ok) setWork((w) => (w !== null && w.savedId === null && w.origin === 'self' ? { ...w, backing: r.value } : w));
     });
+  };
+
+  const hasUnsavedChanges = work !== null && work.dirty && (work.savedId !== null || work.edited || undo.length > 0 || (work.origin === 'self' && work.sections.some((x) => x.text.trim() !== '')));
+  const guardDiscard = (label: string, run: () => void) => {
+    if (hasUnsavedChanges) setPendingDiscard({ label, run });
+    else run();
   };
 
   const marks = work === null || work.backing === null ? 0 : work.sections.reduce((n, x) => n + markNumbers(x.text, work.backing as Backing).length, 0);
@@ -468,6 +483,7 @@ export function DocumentView({
           <label className="doc-other">
             <span className="sr-only">ほかの種類</span>
             <select
+              className="input compact"
               value={offered.includes(type) ? '' : type}
               onChange={(e) => {
                 if (e.target.value !== '') {
@@ -490,6 +506,7 @@ export function DocumentView({
           <label>
             {type === 'progress' ? 'その日' : 'この日の時点'}
             <select
+              className="input compact"
               value={day}
               onChange={(e) => {
                 setChosenDay(e.target.value);
@@ -516,16 +533,16 @@ export function DocumentView({
           </label>
         </div>
         <div className="row-actions">
-          {askRegenerate ? (
+          {pendingDiscard !== null ? (
             <>
-              <button type="button" className="button primary" onClick={generate} disabled={busy !== null} data-testid="doc-generate-confirm">
-                直したところを捨てて出し直す
+              <button type="button" className="button primary" onClick={pendingDiscard.run} disabled={busy !== null} data-testid="doc-generate-confirm">
+                {pendingDiscard.label}
               </button>
               <button
                 type="button"
                 className="button"
                 onClick={() => {
-                  setAskRegenerate(false);
+                  setPendingDiscard(null);
                 }}
               >
                 やめる
@@ -537,15 +554,22 @@ export function DocumentView({
               className="button primary big"
               disabled={busy !== null}
               onClick={() => {
-                if (work !== null && work.dirty && work.savedId === null && (work.edited || undo.length > 0)) setAskRegenerate(true);
-                else generate();
+                guardDiscard('直したところを捨てて出し直す', generate);
               }}
               data-testid="doc-generate"
             >
               {busy === 'generate' ? '書いています…' : `${DOC_TYPE_NAMES[type]}を出す`}
             </button>
           )}
-          <button type="button" className="button small" disabled={busy !== null} onClick={startBlank} data-testid="doc-blank">
+          <button
+            type="button"
+            className="button small"
+            disabled={busy !== null}
+            onClick={() => {
+              guardDiscard('書きかけを捨てて新しく書く', startBlank);
+            }}
+            data-testid="doc-blank"
+          >
             見出しだけで、自分で書く
           </button>
         </div>
@@ -560,6 +584,11 @@ export function DocumentView({
       {message !== null && (
         <p className="alert" role="alert" data-testid="doc-message">
           {message}
+        </p>
+      )}
+      {doneMessage !== null && (
+        <p className="done" role="status" data-testid="doc-done">
+          {doneMessage}
         </p>
       )}
 
@@ -792,7 +821,9 @@ export function DocumentView({
                     type="button"
                     className="button small"
                     onClick={() => {
-                      openSaved(d.id);
+                      guardDiscard('直したところを捨てて保存した記載を開く', () => {
+                        openSaved(d.id);
+                      });
                     }}
                     data-testid="doc-saved-open"
                   >

@@ -9,21 +9,26 @@ import { AP_COLUMNS, apNoteOf, getEncounter } from './records.ts';
 import type { Runtime } from './runtime.ts';
 import type { Selector, SelectorFailure } from './selector.ts';
 
-/** まとめて選別に通すときの区切りの行（置き換えの語にも、臨床の文にも出てこない字） */
-const JOIN = '\n――――\n';
+/** まとめて選別に通すときの区切りの行（入力の文に含まれない長さの罫線を動的に選ぶ） */
+function pickSeparator(texts: readonly string[]): string {
+  let bar = '――――';
+  while (texts.some((t) => t.includes(bar))) bar += '―';
+  return bar;
+}
 
 export type SelectOutcome = { readonly ok: true; readonly texts: readonly string[] } | { readonly ok: false; readonly error: 'empty' | 'selection' } | { readonly ok: false; readonly error: 'ai'; readonly failure: SelectorFailure };
 
 /** いくつかの文を、1回の選別に通す（置き換えた後の文を、同じ数に分けて返す。数が合わなければ失敗） */
 export async function selectTexts(texts: readonly string[], selector: Selector): Promise<SelectOutcome> {
-  if (texts.some((t) => t.includes('――――'))) return { ok: false, error: 'selection' };
-  const result = await intake({ kind: 'memo', authorRole: 'self', at: null, text: texts.join(JOIN) }, selector);
+  const bar = pickSeparator(texts);
+  const join = `\n${bar}\n`;
+  const result = await intake({ kind: 'memo', authorRole: 'self', at: null, text: texts.join(join) }, selector);
   if (!result.ok) {
     if (result.reason === 'empty') return { ok: false, error: 'empty' };
     if (result.reason === 'ai') return { ok: false, error: 'ai', failure: result.failure };
     return { ok: false, error: 'selection' };
   }
-  const parts = result.text.split(JOIN.trim()).map((p) => p.trim());
+  const parts = result.text.split(bar).map((p) => p.trim());
   if (parts.length !== texts.length || parts.some((p) => p === '')) return { ok: false, error: 'selection' };
   return { ok: true, texts: parts };
 }

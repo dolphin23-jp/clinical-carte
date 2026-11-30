@@ -26,7 +26,7 @@ import {
   TEXT_LIMIT,
   USER_EDIT_FIELD_NAMES,
 } from '@clinical-carte/core';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { joinDateTime, showDateTime } from './format.ts';
 import { errorMessage } from './messages.ts';
@@ -41,6 +41,10 @@ export function SourceEdit({ source, segments, edits, onChanged, onLeft }: { sou
   const [message, setMessage] = useState<string | null>(null);
   const [day, setDay] = useState(source.at?.slice(0, 10) ?? '');
   const [time, setTime] = useState(source.at !== null && source.at.length > 10 ? source.at.slice(11, 16) : '');
+  useEffect(() => {
+    setDay(source.at?.slice(0, 10) ?? '');
+    setTime(source.at !== null && source.at.length > 10 ? source.at.slice(11, 16) : '');
+  }, [source.at]);
 
   const run = (action: () => Promise<Result<unknown>>, done?: string) => {
     if (busy) return;
@@ -196,6 +200,7 @@ function editLabel(e: UserEdit): string {
 /** 文をなぞって足す：選んだ範囲（文の中の場所）を、問題・投薬・できごと・値・区切りとして足す。字は打たない */
 function Picker({ source, busy, onAdd }: { source: Source; busy: boolean; onAdd: (add: AddFact) => void }) {
   const ref = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
   const [range, setRange] = useState<{ start: number; end: number } | null>(null);
   const [type, setType] = useState<AddType>('problem');
   const [status, setStatus] = useState<ProblemStatus>('problem');
@@ -204,7 +209,7 @@ function Picker({ source, busy, onAdd }: { source: Source; busy: boolean; onAdd:
   const [label, setLabel] = useState<SegmentLabel>('assessment');
 
   /** 画面で選んだ範囲を、文の中の場所にする（文は1つの字の並びとして出してあるので、位置がそのまま場所） */
-  const capture = () => {
+  const capture = useCallback(() => {
     const sel = document.getSelection();
     const node = ref.current?.firstChild;
     if (sel === null || node === null || node === undefined || sel.rangeCount === 0) return;
@@ -212,8 +217,17 @@ function Picker({ source, busy, onAdd }: { source: Source; busy: boolean; onAdd:
     if (r.startContainer !== node || r.endContainer !== node) return;
     const start = Math.min(r.startOffset, r.endOffset);
     const end = Math.max(r.startOffset, r.endOffset);
+    if (type !== 'segment' && start === end) return;
     setRange({ start, end: type === 'segment' ? start + 1 : end });
-  };
+  }, [type]);
+  // iOS Safari は長押し選択の確定時に mouseup/touchend ではなく selectionchange が発火するため、開いているあいだ拾う
+  useEffect(() => {
+    if (!open) return;
+    document.addEventListener('selectionchange', capture);
+    return () => {
+      document.removeEventListener('selectionchange', capture);
+    };
+  }, [open, capture]);
   const nudge = (which: 'start' | 'end', d: number) => {
     if (range === null) return;
     const next = { ...range, [which]: Math.max(0, Math.min(source.text.length, range[which] + d)) };
@@ -231,7 +245,13 @@ function Picker({ source, busy, onAdd }: { source: Source; busy: boolean; onAdd:
   };
 
   return (
-    <details className="picker" data-testid="picker">
+    <details
+      className="picker"
+      data-testid="picker"
+      onToggle={(e) => {
+        setOpen(e.currentTarget.open);
+      }}
+    >
       <summary>文をなぞって足す（AI が拾わなかったもの）</summary>
       <p className="note">下の文の一部を指でなぞって選び、「選んだ範囲にする」を押します。区切りは、始めたい場所の1字を選びます。</p>
       <p className="pick-text" ref={ref} data-testid="pick-text" onMouseUp={capture} onTouchEnd={capture}>
@@ -330,7 +350,7 @@ function Retype({ source, busy, onRetype }: { source: Source; busy: boolean; onR
       <textarea className="input area" value={text} maxLength={TEXT_LIMIT} disabled={busy} onChange={(e) => { setText(e.target.value); }} data-testid="retype-text" />
       <NextDayAsk text={text} day={source.at === null ? null : source.at.slice(0, 10)} answer={nextAnswer} onAnswer={setNextAnswer} disabled={busy} />
       <button type="button" className="button small primary" disabled={busy || text.trim() === '' || !changed || !answered} onClick={() => { onRetype({ body: text, nextDay }); }} data-testid="retype-save">
-        直した文を保存する
+        {busy ? '選別して保存しています…' : '直した文を保存する'}
       </button>
     </details>
   );

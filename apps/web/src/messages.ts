@@ -7,6 +7,8 @@ export function errorMessage(error: ApiError, left?: number): string {
   switch (error) {
     case 'network':
       return 'サーバーにつながりません。電波の状態を確かめて、もう一度試してください。';
+    case 'timeout':
+      return '応答に時間がかかりすぎました。少し待って、もう一度試してください。';
     case 'no_key':
       return 'サーバーに合鍵が設定されていません。設定されるまで、サーバーはすべてを断ります。';
     case 'unregistered':

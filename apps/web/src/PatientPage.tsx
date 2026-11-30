@@ -1,5 +1,6 @@
 // 患者の画面：自動の見出し・最新のバイタル・受診、経過表（温度板・投薬・できごと）、記録、検査の推移と表、入れる欄。
 import {
+  AGE_MAX,
   ageNow,
   type ConsultPick,
   AUTHOR_ROLE_LABELS,
@@ -28,6 +29,9 @@ import {
   previousNote,
   READ_VALUES_KINDS,
   readLabText,
+  SEX_LABELS,
+  SEXES,
+  type Sex,
   SOURCE_KIND_LABELS,
   type SourceKind,
   CARTE_ONLY_KINDS,
@@ -66,6 +70,8 @@ import {
   getRecord,
   type Medication,
   type Observation,
+  type Patient,
+  patchPatient,
   type PatientRecord,
   type Problem,
   type Segment,
@@ -176,12 +182,18 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
   // 記録のタブ：開いた記載（段I。既定は、いちばん新しいものだけ開く）。画面のメモリだけ
   // まとめて整理し直す（段J。CA-056）：この受診の記載を、古い順に1件ずつ（AI の回数は記載の数）
   const [reorganizing, setReorganizing] = useState<{ done: number; total: number; failed: number } | null>(null);
+  const [askReorganize, setAskReorganize] = useState(false);
+  const reorgCancel = useRef(false);
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(focus?.kind === 'source' ? new Map([[focus.sourceId, true]]) : new Map());
   const composerRef = useRef<HTMLElement>(null);
-  const [panel, setPanel] = useState<'none' | 'encounter' | 'end' | 'kind' | 'delete' | 'casebook'>('none');
+  const [panel, setPanel] = useState<'none' | 'encounter' | 'end' | 'kind' | 'patient' | 'delete' | 'casebook'>('none');
+  const loadSeq = useRef(0);
 
   const load = useCallback(() => {
+    const seq = (loadSeq.current += 1);
+    setMessage(null);
     void getRecord(patientId).then((result) => {
+      if (seq !== loadSeq.current) return;
       if (result.ok) {
         setRecord(result.value);
         setMessage(null);
@@ -191,6 +203,12 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
     });
   }, [patientId, onLeft, onBack]);
   useEffect(load, [load]);
+  useEffect(() => {
+    reorgCancel.current = false;
+    return () => {
+      reorgCancel.current = true;
+    };
+  }, []);
   // 送り待ち（段K9）の文が送れた・整理が済んだら、記録を読み直す
   const outbox = useOutbox();
   const seenVersion = useRef(outbox.version);
@@ -246,9 +264,14 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
         {message === null ? (
           <p className="note loading">読み込んでいます…</p>
         ) : (
-          <p className="alert" role="alert">
-            {message}
-          </p>
+          <div className="retry-box">
+            <p className="alert" role="alert">
+              {message}
+            </p>
+            <button className="button small" type="button" onClick={load} data-testid="patient-retry">
+              もう一度
+            </button>
+          </div>
         )}
       </main>
     );
@@ -444,6 +467,7 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
                   className={e.id === current?.id ? 'chip on' : 'chip'}
                   aria-pressed={e.id === current?.id}
                   onClick={() => {
+                    reorgCancel.current = true;
                     setEncounterId(e.id);
                     setDay(null);
                     setRange(DEFAULT_TIMELINE_RANGE);
@@ -488,6 +512,16 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
                   {current.kind === 'inpatient' ? '種類を変える' : '入院にする・種類を変える'}
                 </button>
               )}
+              <button
+                className="button small"
+                type="button"
+                onClick={() => {
+                  setPanel(panel === 'patient' ? 'none' : 'patient');
+                }}
+                data-testid="edit-patient"
+              >
+                年齢・性別を直す
+              </button>
               {current !== null && current.kind !== 'outpatient' && (
                 <button
                   className="button small"
@@ -508,6 +542,17 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
               onDone={(e) => {
                 setPanel('none');
                 setEncounterId(e.id);
+                load();
+              }}
+              onLeft={onLeft}
+            />
+          )}
+          {panel === 'patient' && (
+            <PatientForm
+              patient={record.patient}
+              today={record.today}
+              onDone={() => {
+                setPanel('none');
                 load();
               }}
               onLeft={onLeft}
@@ -885,36 +930,66 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
           <>
           <div className="row-actions sources-actions">
             <span className="note">新しい順。押すと全体を開きます。</span>
-            <button
-              type="button"
-              className="chip small"
-              disabled={reorganizing !== null}
-              onClick={() => {
-                const list = [...sources].reverse();
-                setReorganizing({ done: 0, total: list.length, failed: 0 });
-                void (async () => {
-                  let failed = 0;
-                  for (const [i, s] of list.entries()) {
-                    const r = await runOrganize(s.id);
-                    if (!r.ok) {
-                      if (r.error === 'unregistered') {
-                        onLeft();
-                        return;
+            {askReorganize ? (
+              <span className="row-actions">
+                <button
+                  type="button"
+                  className="button primary small"
+                  onClick={() => {
+                    setAskReorganize(false);
+                    reorgCancel.current = false;
+                    const list = [...sources].reverse();
+                    setReorganizing({ done: 0, total: list.length, failed: 0 });
+                    void (async () => {
+                      const cancelled = () => reorgCancel.current;
+                      let failed = 0;
+                      for (const [i, s] of list.entries()) {
+                        if (cancelled()) return;
+                        const r = await runOrganize(s.id);
+                        if (cancelled()) return;
+                        if (!r.ok) {
+                          if (r.error === 'unregistered') {
+                            onLeft();
+                            return;
+                          }
+                          failed += 1;
+                          if (r.error === 'ai_limit') break;
+                        }
+                        setReorganizing({ done: i + 1, total: list.length, failed });
                       }
-                      failed += 1;
-                      if (r.error === 'ai_limit') break;
-                    }
-                    setReorganizing({ done: i + 1, total: list.length, failed });
-                  }
-                  setReorganizing(null);
-                  setMessage(failed > 0 ? `整理し直せなかった記載が ${String(failed)} 件あります（各記載の「整理し直す」で、もう一度できます）。` : null);
-                  load();
-                })();
-              }}
-              data-testid="sources-reorganize"
-            >
-              {reorganizing === null ? 'まとめて整理し直す' : `整理し直しています ${String(reorganizing.done)}/${String(reorganizing.total)}`}
-            </button>
+                      if (cancelled()) return;
+                      setReorganizing(null);
+                      setMessage(failed > 0 ? `整理し直せなかった記載が ${String(failed)} 件あります（各記載の「整理し直す」で、もう一度できます）。` : null);
+                      load();
+                    })();
+                  }}
+                  data-testid="sources-reorganize-confirm"
+                >
+                  {String(sources.length)} 件を整理し直す（AI {String(sources.length)} 回）
+                </button>
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => {
+                    setAskReorganize(false);
+                  }}
+                >
+                  やめる
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="chip small"
+                disabled={reorganizing !== null}
+                onClick={() => {
+                  setAskReorganize(true);
+                }}
+                data-testid="sources-reorganize"
+              >
+                {reorganizing === null ? 'まとめて整理し直す' : `整理し直しています ${String(reorganizing.done)}/${String(reorganizing.total)}`}
+              </button>
+            )}
             <button
               type="button"
               className="chip small"
@@ -959,6 +1034,7 @@ export function PatientPage({ patientId, focus = null, onBack, onLeft }: { patie
                     edits={record.factEdits}
                     userEdits={record.userEdits}
                     encounter={current}
+                    batchBusy={reorganizing !== null}
                     open={opened.get(s.id) ?? i === 0}
                     onToggle={() => {
                       setOpened(new Map(opened).set(s.id, !(opened.get(s.id) ?? i === 0)));
@@ -1103,6 +1179,7 @@ function SourceCard({
   edits,
   userEdits,
   encounter,
+  batchBusy,
   open,
   onToggle,
   onChanged,
@@ -1116,6 +1193,7 @@ function SourceCard({
   edits: readonly FactEdit[];
   userEdits: readonly UserEdit[];
   encounter: Encounter | null;
+  batchBusy: boolean;
   /** 全体を開いているか（閉じているときは、日時・種類・書いた人・冒頭の1行だけ。段I） */
   open: boolean;
   onToggle: () => void;
@@ -1221,7 +1299,7 @@ function SourceCard({
       {previous !== null && showDiff && <NoteDiffView previous={previous} encounter={encounter} />}
       <SourceText text={source.text} segments={segments} />
       <SourceFacts medications={facts.medications} events={facts.events} observations={facts.observations} edits={edits} userEdits={userEdits} onChanged={onChanged} onLeft={onLeft} />
-      <SourceAppend key={source.text} source={source} onChanged={onChanged} onLeft={onLeft} />
+      <SourceAppend key={source.id} source={source} onChanged={onChanged} onLeft={onLeft} />
       <SourceEdit source={source} segments={segments} edits={userEdits} onChanged={onChanged} onLeft={onLeft} />
       {left.length > 0 && (
         <details className="unread" data-testid="leftovers">
@@ -1256,7 +1334,7 @@ function SourceCard({
           {report !== null && `・確かめられず記録に入れなかったもの：${report}`}
         </span>
         <span className="row-actions">
-          <button className="button small" type="button" disabled={organizing} onClick={organize} data-testid="organize-source">
+          <button className="button small" type="button" disabled={organizing || batchBusy} onClick={organize} data-testid="organize-source">
             {organizing ? '整理しています…' : source.organized === 'done' ? '整理し直す' : '整理する'}
           </button>
         </span>
@@ -1485,6 +1563,62 @@ function EndForm({ encounter, onDone, onLeft }: { encounter: Encounter; onDone: 
             終わりを消す
           </button>
         )}
+      </div>
+    </form>
+  );
+}
+
+/** 患者の年齢・性別を直す（PATCH /api/patients/:id）。氏名・ID・生年月日の欄はない */
+function PatientForm({ patient, today, onDone, onLeft }: { patient: Patient; today: string; onDone: () => void; onLeft: () => void }) {
+  const [age, setAge] = useState(String(ageNow(patient.age, patient.ageOn, today)));
+  const [sex, setSex] = useState<Sex>(patient.sex);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const ageNumber = /^\d+$/.test(age.trim()) ? Number(age.trim()) : -1;
+  const ageOk = ageNumber >= 0 && ageNumber <= AGE_MAX;
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault();
+    if (busy || !ageOk) return;
+    setBusy(true);
+    setMessage(null);
+    void patchPatient(patient.id, { age: ageNumber, ageOn: today, sex }).then((result) => {
+      setBusy(false);
+      if (result.ok) onDone();
+      else if (result.error === 'unregistered') onLeft();
+      else setMessage(errorMessage(result.error));
+    });
+  };
+
+  return (
+    <form className="form" onSubmit={submit} data-testid="patient-form">
+      <div className="field-row">
+        <label className="field">
+          <span className="field-label">年齢（{today} 時点）</span>
+          <input className="input" type="text" inputMode="numeric" value={age} onChange={(e) => { setAge(e.target.value); }} disabled={busy} data-testid="edit-age" />
+        </label>
+        <fieldset className="field">
+          <legend className="field-label">性別</legend>
+          <div className="choices">
+            {SEXES.map((s) => (
+              <label key={s} className="choice">
+                <input type="radio" name="edit-sex" value={s} checked={sex === s} onChange={() => { setSex(s); }} disabled={busy} />
+                <span>{SEX_LABELS[s]}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </div>
+      {message !== null && (
+        <p className="alert" role="alert">
+          {message}
+        </p>
+      )}
+      <div className="actions">
+        <button className="button primary" type="submit" disabled={busy || !ageOk} data-testid="save-patient">
+          {busy ? '保存しています…' : '保存する'}
+        </button>
       </div>
     </form>
   );

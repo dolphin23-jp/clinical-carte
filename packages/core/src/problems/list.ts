@@ -220,11 +220,30 @@ export function carryListEdits(items: CheckedList['items'], previous: readonly L
   });
 }
 
-/** リストの元になった記録の印（記録が増えた・整理し直したら変わる。組み直すかを決めるため） */
-export function listBasis(sources: readonly { readonly id: string; readonly organized: string | null; readonly organizedVersion?: string | null }[]): string {
-  const done = sources.filter((s) => s.organized === 'done');
-  const last = [...sources.map((s) => s.id)].sort().at(-1) ?? '';
-  return `${String(sources.length)}:${String(done.length)}:${last}`;
+/** 軽量な決定論ハッシュ（FNV-1a 32bit。listBasis 用） */
+function hashText(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x1000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** リストの元になった記録の印（記録が増えた・整理し直した・文を直したら変わる。組み直すかを決めるため） */
+export function listBasis(
+  sources: readonly { readonly id: string; readonly organized: string | null; readonly organizedVersion?: string | null; readonly text?: string }[],
+  facts?: { readonly problems?: readonly { readonly id: string }[]; readonly course?: readonly { readonly id: string }[] },
+): string {
+  if (sources.length === 0 && facts === undefined) return '0:0:';
+  const sorted = [...sources].sort((a, b) => a.id.localeCompare(b.id));
+  const done = sorted.filter((s) => s.organized === 'done');
+  const last = sorted.at(-1)?.id ?? '';
+  const sig = hashText(sorted.map((s) => `${s.id}|${s.organized ?? ''}|${s.organizedVersion ?? ''}|${s.text === undefined ? '' : hashText(s.text)}`).join('\n'));
+  if (facts === undefined) return `${String(sources.length)}:${String(done.length)}:${last}:${sig}`;
+  const lastP = [...(facts.problems ?? []).map((p) => p.id)].sort().at(-1) ?? '';
+  const lastC = [...(facts.course ?? []).map((c) => c.id)].sort().at(-1) ?? '';
+  return `${String(sources.length)}:${String(done.length)}:${last}:${sig}:${String(facts.problems?.length ?? 0)}:${lastP}:${String(facts.course?.length ?? 0)}:${lastC}`;
 }
 
 /** リストの番号：外したものを除いた並びの #1…（問題のタブ・いま・1行の要約・回診リストが、同じ番号を使う。2026-11-22） */

@@ -215,7 +215,7 @@ export function Timeline({
     return () => {
       el.removeEventListener('wheel', listener);
     };
-  });
+  }, []);
 
   const shown = panels.filter((p) => p.points.length > 0);
   const empty = panels.filter((p) => p.points.length === 0);

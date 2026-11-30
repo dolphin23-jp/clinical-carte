@@ -84,6 +84,7 @@ export interface DeviceView {
 /** サーバーが返す、誤りの名前。network は、つながらない・答えが読めない */
 export type ApiError =
   | 'network'
+  | 'timeout'
   | 'no_key'
   | 'unregistered'
   | 'wrong_key'
@@ -113,6 +114,7 @@ export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok
 
 const KNOWN: readonly ApiError[] = [
   'too_long',
+  'timeout',
   'no_key',
   'unregistered',
   'wrong_key',
@@ -158,11 +160,16 @@ async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: s
       init.body = JSON.stringify(body);
     }
     response = await fetch(`/api/${path}`, init);
-    data = await response.json();
   } catch {
     return { ok: false, error: 'network' };
   } finally {
     if (timer !== null) clearTimeout(timer);
+  }
+  try {
+    data = await response.json();
+  } catch {
+    if (response.status === 504 || response.status === 524) return { ok: false, error: 'timeout' };
+    return { ok: false, error: response.ok ? 'network' : 'server' };
   }
   return resultOf(response.ok, data);
 }

@@ -211,6 +211,33 @@ describe('残す・直す・消す', () => {
     expect(count(s, 'documents')).toEqual({ n: 0 });
     expect(count(s, 'document_history')).toEqual({ n: 0 });
   });
+
+  test('本文に罫線「――――」が含まれていても保存できる。存在しない受診・記載では AI 回数を数えない', async () => {
+    const s = await setup();
+    const withBar = await s.w.call('POST', `/api/encounters/${s.encounterId}/documents`, {
+      cookie: s.cookie,
+      body: { type: 'progress', day: '2026-11-19', sections: [{ key: 's', text: '経過\n――――\n軽快', refs: [] }, { key: 'o', text: '体温 37.0', refs: [] }], origin: 'self', edited: false },
+    });
+    expect(withBar.status).toBe(200);
+    const saved = (await s.documents())[0];
+    expect(saved?.sections[0]?.text).toBe('経過\n――――\n軽快');
+    expect(saved?.sections[1]?.text).toBe('体温 37.0');
+
+    const before = s.w.db.raw.prepare('SELECT calls FROM usage_daily').get();
+    const missingEnc = await s.w.call('POST', '/api/encounters/01ARZ3NDEKTSV4RRFFQ69G5ZZZ/documents', {
+      cookie: s.cookie,
+      body: { type: 'progress', day: '2026-11-19', sections: [{ key: 's', text: '咳', refs: [] }], origin: 'self', edited: false },
+    });
+    expect(missingEnc.status).toBe(404);
+    const missingDoc = await s.w.call('PATCH', '/api/documents/01ARZ3NDEKTSV4RRFFQ69G5ZZZ', {
+      cookie: s.cookie,
+      body: { sections: [{ key: 's', text: '咳', refs: [] }] },
+    });
+    expect(missingDoc.status).toBe(404);
+    const missingSrc = await s.w.call('POST', '/api/sources/01ARZ3NDEKTSV4RRFFQ69G5ZZZ/organize', { cookie: s.cookie, body: {} });
+    expect(missingSrc.status).toBe(404);
+    expect(s.w.db.raw.prepare('SELECT calls FROM usage_daily').get()).toEqual(before);
+  });
 });
 
 describe('数の照らし合わせの表（AI を使わない）', () => {
